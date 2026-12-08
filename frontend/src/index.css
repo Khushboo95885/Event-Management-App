@@ -1,0 +1,22 @@
+.flash-host {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 5000;
+  width: min(420px, calc(100% - 32px));
+}
+
+.auth-page {
+  max-width: 720px;
+  margin: 48px auto;
+  padding: 0 16px;
+}
+
+.org-logo {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  border: 1px solid #e9ebed;
+  border-radius: 8px;
+  background: #ffffff;
+}
