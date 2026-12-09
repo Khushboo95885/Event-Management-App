@@ -1,6 +1,4 @@
 from contextlib import asynccontextmanager
-from pathlib import Path
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,15 +6,14 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.database import Base, SessionLocal, engine
+from app.database import SessionLocal
 from app.routers.auth import router as auth_router
 from app.seed import seed_demo_organization
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Path("uploads/logos").mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(bind=engine)
+    (settings.upload_path / "logos").mkdir(parents=True, exist_ok=True)
     db = SessionLocal()
     try:
         seed_demo_organization(db)
@@ -36,8 +33,8 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
-Path("uploads").mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+settings.upload_path.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=settings.upload_path), name="uploads")
 
 
 @app.exception_handler(RequestValidationError)

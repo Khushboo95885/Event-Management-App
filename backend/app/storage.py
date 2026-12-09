@@ -3,7 +3,9 @@ from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile
 
-UPLOAD_DIR = Path("uploads") / "logos"
+from app.config import settings
+
+UPLOAD_DIR = settings.upload_path / "logos"
 MAX_LOGO_BYTES = 2 * 1024 * 1024
 ALLOWED_TYPES = {
     "image/png": ".png",

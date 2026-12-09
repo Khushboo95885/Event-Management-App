@@ -9,7 +9,7 @@ Organizations sign up, create events, publish a public page, and manage registra
 | Frontend | React (Vite) | Simple component UI and a fast local dev server |
 | UI | [Cloudscape Design System](https://cloudscape.design/) | Free React components (Apache 2.0) for forms, layout, and the signed-in app |
 | Backend | Python FastAPI | Clear REST API and request validation |
-| Database | SQLite | One file, no extra install, still a relational database |
+| Database | PostgreSQL 16 | Use the existing local server or optional Docker Compose; Alembic owns schema changes |
 | Auth | HTTP-only cookie with a signed JWT | The browser script cannot read the token. Passwords are stored with bcrypt |
 
 The frontend calls `/api/...`. Vite proxies those requests to FastAPI on port 8000.
@@ -23,22 +23,36 @@ frontend/src/    React pages
 
 ## Run it locally
 
-Use two terminals. Python 3.12 and Node.js are required.
+Use three terminals. Python 3.12 and Node.js are required. Use the PostgreSQL server you installed through pgAdmin, or use Docker Compose as an alternative.
 
-### 1. Backend
+### 1. Configure the repository
+
+From the repository root, create `.env` from the example if you do not already have a local `.env`. The example points to a local PostgreSQL database named `event_management`; set its password in `DATABASE_URL` to the password for your local PostgreSQL `postgres` role. URL-encode reserved characters in the password.
+
+If PostgreSQL is already installed and running through pgAdmin, create the `event_management` database there and keep using that server. Do not also start the Compose database on the same port.
+
+To use the optional Compose service instead, set `POSTGRES_PASSWORD` and the password portion of `DATABASE_URL` to the same local development value, then run:
+
+```powershell
+docker compose up -d
+```
+
+Wait for the `postgres` service health check to pass before continuing.
+
+### 2. Backend
 
 ```powershell
 cd backend
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-copy .env.example .env
+alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
 API docs: http://127.0.0.1:8000/docs
 
-### 2. Frontend
+### 3. Frontend
 
 ```powershell
 cd frontend
@@ -77,9 +91,24 @@ Passwords are hashed with bcrypt. The API never returns the hash. Later event an
 
 - Organization dashboard stats, then event creation
 
+The backend and Vite both load the single `.env` at the repository root, regardless of the working directory used to start them. Run Alembic migrations before starting the API.
+
+## Database changes
+
+Create and apply future schema changes with Alembic from `backend/`:
+
+```powershell
+alembic revision --autogenerate -m "describe the change"
+alembic upgrade head
+```
+
+The app no longer creates tables at startup. The first migration creates the current organization account table when it is absent. If an older app already created that table, the migration checks its required columns and adopts it without replacing its rows. Existing SQLite data is not copied automatically; export and import it separately if it needs to be retained.
+
+The complete target model, integrity rules, capacity transaction, relationship diagram, and decisions from the earlier design chats are documented in [backend/db/DATABASE_DESIGN.md](backend/db/DATABASE_DESIGN.md). `backend/db/schema.sql` is a PostgreSQL reference for future modules, not a script to run over a live database.
+
 ## Assumptions
 
-- SQLite is enough for local development and for this assignment.
+- PostgreSQL is the source of truth for local development and deployment.
 - The login cookie lasts 24 hours (`ACCESS_TOKEN_EXPIRE_MINUTES`).
 - Organization logos are public files with unguessable names. Passwords and the signing key are not.
 - Cloudscape is used for the signed-in product UI. Public event pages can use the same components, with custom section layout where a console-style control does not fit.
