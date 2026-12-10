@@ -6,7 +6,9 @@ from fastapi import HTTPException, UploadFile
 from app.config import settings
 
 UPLOAD_DIR = settings.upload_path / "logos"
+EVENT_MEDIA_DIR = settings.upload_path / "events"
 MAX_LOGO_BYTES = 2 * 1024 * 1024
+MAX_EVENT_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_TYPES = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -34,5 +36,28 @@ def delete_logo(logo_url: str | None) -> None:
         return
     filename = Path(logo_url).name
     path = UPLOAD_DIR / filename
+    if path.is_file():
+        path.unlink()
+
+
+def save_event_image(upload: UploadFile, contents: bytes) -> str:
+    extension = ALLOWED_TYPES.get(upload.content_type or "")
+    if extension is None:
+        raise HTTPException(status_code=400, detail="Image must be a PNG, JPG, or WebP file")
+    if not contents:
+        raise HTTPException(status_code=400, detail="Image file is empty")
+    if len(contents) > MAX_EVENT_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Event images must be 5 MB or smaller")
+
+    EVENT_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}{extension}"
+    (EVENT_MEDIA_DIR / filename).write_bytes(contents)
+    return f"/uploads/events/{filename}"
+
+
+def delete_event_image(image_url: str | None) -> None:
+    if not image_url or not image_url.startswith("/uploads/events/"):
+        return
+    path = EVENT_MEDIA_DIR / Path(image_url).name
     if path.is_file():
         path.unlink()

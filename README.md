@@ -10,9 +10,11 @@ Organizations sign up, create events, publish a public page, and manage registra
 | UI | [Cloudscape Design System](https://cloudscape.design/) | Free React components (Apache 2.0) for forms, layout, and the signed-in app |
 | Backend | Python FastAPI | Clear REST API and request validation |
 | Database | PostgreSQL 16 | Use the existing local server or optional Docker Compose; Alembic owns schema changes |
-| Auth | HTTP-only cookie with a signed JWT | The browser script cannot read the token. Passwords are stored with bcrypt |
+| Auth | 15-minute JWT access token plus a 30-day opaque refresh session | Refresh secrets are HttpOnly cookies and only their hashes are stored in PostgreSQL; passwords use bcrypt |
 
 The frontend calls `/api/...`. Vite proxies those requests to FastAPI on port 8000.
+
+For production builds, the frontend uses `https://event-management-api-nmju.onrender.com` by default. Set `VITE_API_URL` in the frontend hosting provider's build environment to the API service origin if your API has a different URL. In the API hosting provider, set `CORS_ORIGINS` to include the deployed frontend origin (for example, `https://your-app.example.com`). The API normalizes trailing slashes and whitespace. After changing the API environment, redeploy/restart the API service so it reloads the setting. Uploaded logos are also loaded from the API host.
 
 ## Project layout
 
@@ -75,21 +77,26 @@ Created automatically the first time the API starts.
 ## Authentication
 
 - `POST /api/auth/register` creates an organization (name, email, phone, password, description, optional logo) and signs it in.
-- `POST /api/auth/login` checks the password and sets an HTTP-only cookie.
-- `POST /api/auth/logout` clears that cookie.
+- `POST /api/auth/login` checks the password and creates a refresh session.
+- `POST /api/auth/refresh` rotates the refresh secret and returns a new short-lived access token.
+- `POST /api/auth/logout` revokes the current refresh session and clears its cookies.
 - `GET /api/auth/me` returns the signed-in organization, or 401.
+
+Signed-in browser sessions expire after 30 minutes without activity. A warning dialog appears with a two-minute countdown. The API also enforces the idle limit; refresh sessions expire after 30 days. Apply Alembic revisions through `0003_organization_sessions` on each environment before starting the API.
 
 Passwords are hashed with bcrypt. The API never returns the hash. Later event and registration routes must use the signed-in organization id on the server, so one organization cannot read another's data.
 
 ## What is done
 
 - Monorepo with React and FastAPI
-- Organization sign-up, login, logout, and a profile dashboard
-- Logo upload stored on disk under `backend/uploads/`
+- Organization sign-up, login, logout, short access-token/refresh-session lifecycle, and idle timeout handling
+- Organization dashboard, event create/edit, event media, landing-page builder/preview, and public publishing page
+- Event and page images stored under the configured upload directory
 
 ## What is next
 
-- Organization dashboard stats, then event creation
+- Registration-form and ticket-category APIs and screens
+- Attendee registration, confirmation, check-in, and notification workflows
 
 The backend and Vite both load the single `.env` at the repository root, regardless of the working directory used to start them. Run Alembic migrations before starting the API.
 
@@ -102,14 +109,14 @@ alembic revision --autogenerate -m "describe the change"
 alembic upgrade head
 ```
 
-The app no longer creates tables at startup. The first migration creates the current organization account table when it is absent. If an older app already created that table, the migration checks its required columns and adopts it without replacing its rows. Existing SQLite data is not copied automatically; export and import it separately if it needs to be retained.
+The app no longer creates tables at startup. The initial migrations adopt the current organization account table when present, then create the event-platform schema. If an older app already created the organization table, Alembic checks its required columns and adds the new tables without replacing its rows. Existing SQLite data is not copied automatically; export and import it separately if it needs to be retained.
 
-The complete target model, integrity rules, capacity transaction, relationship diagram, and decisions from the earlier design chats are documented in [backend/db/DATABASE_DESIGN.md](backend/db/DATABASE_DESIGN.md). `backend/db/schema.sql` is a PostgreSQL reference for future modules, not a script to run over a live database.
+The complete target model, integrity rules, capacity transaction, relationship diagram, and decisions from the earlier design chats are documented in [backend/db/DATABASE_DESIGN.md](backend/db/DATABASE_DESIGN.md). `backend/db/schema.sql` is the readable reference; Alembic migrations are the executable source of truth. Do not edit a versioned migration SQL asset after it has been applied.
 
 ## Assumptions
 
 - PostgreSQL is the source of truth for local development and deployment.
-- The login cookie lasts 24 hours (`ACCESS_TOKEN_EXPIRE_MINUTES`).
+- Access-token lifetime is capped at 15 minutes, even if an old `ACCESS_TOKEN_EXPIRE_MINUTES` deployment variable is still set to 1440.
 - Organization logos are public files with unguessable names. Passwords and the signing key are not.
 - Cloudscape is used for the signed-in product UI. Public event pages can use the same components, with custom section layout where a console-style control does not fit.
 - Secrets stay in `.env`. `.env.example` lists the variable names only.

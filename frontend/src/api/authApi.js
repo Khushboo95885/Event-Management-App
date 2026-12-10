@@ -19,6 +19,12 @@ export function logout() {
   return post("/api/auth/logout").then((response) => response.data);
 }
 
+let currentOrganizationRequest = null;
 export function currentOrganization() {
-  return get("/api/auth/me", { skipErrorFlash: true }).then((response) => response.data);
+  if (!currentOrganizationRequest) {
+    currentOrganizationRequest = get("/api/auth/me", { skipErrorFlash: true })
+      .then((response) => response.data)
+      .finally(() => { currentOrganizationRequest = null; });
+  }
+  return currentOrganizationRequest;
 }

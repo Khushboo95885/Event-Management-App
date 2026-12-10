@@ -6,7 +6,8 @@ const flashSlice = createSlice({
   reducers: {
     showFlash: {
       reducer(state, action) {
-        state.items.push(action.payload);
+        const exists = state.items.some((item) => item.content === action.payload.content && item.type === action.payload.type);
+        if (!exists) state.items.push(action.payload);
       },
       prepare({ type = "error", content }) {
         return { payload: { id: nanoid(), type, content } };
