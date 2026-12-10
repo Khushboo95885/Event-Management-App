@@ -1,11 +1,16 @@
 import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import LoadingScreen from "./components/LoadingScreen";
 import DashboardPage from "./pages/DashboardPage";
+import EventFormPage from "./pages/EventFormPage";
+import LandingPageBuilderPage from "./pages/LandingPageBuilderPage";
+import EventPreviewPage from "./pages/EventPreviewPage";
+import PublicEventPage from "./pages/PublicEventPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import { fetchMeRequest } from "./store/auth/authSlice";
+import OrganizationShell from "./components/OrganizationShell";
 
 function Home() {
   const { organization, status } = useSelector((state) => state.auth);
@@ -18,6 +23,10 @@ function RequireAuth({ children }) {
   if (status === "loading") return <LoadingScreen />;
   if (!organization) return <Navigate to="/login" replace />;
   return children;
+}
+
+function AuthenticatedLayout() {
+  return <RequireAuth><OrganizationShell><Outlet /></OrganizationShell></RequireAuth>;
 }
 
 function GuestOnly({ children }) {
@@ -53,14 +62,14 @@ export default function App() {
           </GuestOnly>
         }
       />
-      <Route
-        path="/dashboard"
-        element={
-          <RequireAuth>
-            <DashboardPage />
-          </RequireAuth>
-        }
-      />
+      <Route element={<AuthenticatedLayout />}>
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/events/new" element={<EventFormPage />} />
+        <Route path="/events/:eventId/edit" element={<EventFormPage />} />
+        <Route path="/events/:eventId/page" element={<LandingPageBuilderPage />} />
+        <Route path="/events/:eventId/page/preview" element={<EventPreviewPage />} />
+      </Route>
+      <Route path="/e/:slug" element={<PublicEventPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

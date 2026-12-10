@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Organization
-from app.security import read_organization_id
+from app.services.auth_service import AuthServiceError, organization_for_access_token
 
 
 def _bearer_token(authorization: str | None) -> str | None:
@@ -30,11 +30,7 @@ def get_current_organization(
     if not token:
         raise HTTPException(status_code=401, detail="Sign in required")
 
-    organization_id = read_organization_id(token)
-    if organization_id is None:
-        raise HTTPException(status_code=401, detail="Sign in required")
-
-    organization = db.get(Organization, organization_id)
-    if organization is None:
-        raise HTTPException(status_code=401, detail="Sign in required")
-    return organization
+    try:
+        return organization_for_access_token(db, token)
+    except AuthServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

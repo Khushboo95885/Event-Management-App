@@ -1,6 +1,5 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Cookie, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import ValidationError
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -8,8 +7,8 @@ from app.database import get_db
 from app.deps import get_current_organization
 from app.models import Organization
 from app.schemas import AuthResponse, LoginRequest, OrganizationOut, RegisterInput
-from app.security import create_access_token, hash_password, verify_password_or_dummy
-from app.storage import delete_logo, save_logo
+from app.services import auth_service
+from app.services.auth_service import AuthServiceError
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -17,43 +16,34 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 def _readable_error(exc: ValidationError) -> str:
     message = exc.errors()[0]["msg"]
     prefix = "Value error, "
-    if message.startswith(prefix):
-        return message[len(prefix) :]
-    return message
+    return message[len(prefix):] if message.startswith(prefix) else message
 
 
-def _to_out(organization: Organization) -> OrganizationOut:
-    return OrganizationOut(
-        id=organization.id,
-        name=organization.name,
-        email=organization.email,
-        phone=organization.phone,
-        description=organization.description or "",
-        logo_url=organization.logo_path,
-    )
+def _raise_service_error(exc: AuthServiceError):
+    raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-def _set_auth_cookie(response: Response, token: str) -> None:
-    response.set_cookie(
-        key="access_token",
-        value=token,
-        httponly=True,
-        samesite="lax",
-        secure=False,
-        max_age=settings.access_token_expire_minutes * 60,
-        path="/",
-    )
+def _set_auth_cookies(response: Response, token: str, refresh_token: str, request: Request) -> None:
+    origin = request.headers.get("origin", "")
+    secure = request.url.scheme == "https" or origin.lower().startswith("https://")
+    same_site = "none" if secure else "lax"
+    response.set_cookie(key="access_token", value=token, httponly=True, samesite=same_site,
+                        secure=secure, max_age=settings.access_token_expire_minutes * 60, path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, samesite=same_site,
+                        secure=secure, max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+                        path="/api/auth")
 
 
-def _auth_response(response: Response, organization: Organization) -> AuthResponse:
-    token = create_access_token(organization.id)
-    _set_auth_cookie(response, token)
-    return AuthResponse(access_token=token, organization=_to_out(organization))
+def _respond(response: Response, result, request: Request) -> AuthResponse:
+    body, refresh_token = result
+    _set_auth_cookies(response, body.access_token, refresh_token, request)
+    return body
 
 
 @router.post("/register", response_model=AuthResponse)
 async def register(
     response: Response,
+    request: Request,
     name: str = Form(...),
     email: str = Form(...),
     phone: str = Form(...),
@@ -63,58 +53,49 @@ async def register(
     db: Session = Depends(get_db),
 ):
     try:
-        fields = RegisterInput(
-            name=name,
-            email=email,
-            phone=phone,
-            password=password,
-            description=description,
-        )
+        fields = RegisterInput(name=name, email=email, phone=phone, password=password, description=description)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=_readable_error(exc)) from exc
-
-    logo_url = None
-    if logo is not None and logo.filename:
-        logo_url = save_logo(logo, await logo.read())
-
-    organization = Organization(
-        name=fields.name,
-        email=fields.email,
-        phone=fields.phone,
-        password_hash=hash_password(fields.password),
-        description=fields.description,
-        logo_path=logo_url,
-    )
-    db.add(organization)
     try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        delete_logo(logo_url)
-        raise HTTPException(status_code=409, detail="An organization with this email already exists")
-    db.refresh(organization)
-
-    return _auth_response(response, organization)
+        result = auth_service.register(db, fields, logo, await logo.read() if logo and logo.filename else None)
+    except AuthServiceError as exc:
+        _raise_service_error(exc)
+    return _respond(response, result, request)
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(body: LoginRequest, response: Response, db: Session = Depends(get_db)):
-    organization = db.query(Organization).filter(Organization.email == body.email).first()
-    password_hash = organization.password_hash if organization else None
-    password_too_long = len(body.password.encode("utf-8")) > 72
-    password_ok = (not password_too_long) and verify_password_or_dummy(body.password, password_hash)
-    if not password_ok or organization is None:
-        raise HTTPException(status_code=401, detail="Email or password is incorrect")
+def login(body: LoginRequest, response: Response, request: Request, db: Session = Depends(get_db)):
+    try:
+        result = auth_service.login(db, body.email, body.password)
+    except AuthServiceError as exc:
+        _raise_service_error(exc)
+    return _respond(response, result, request)
 
-    return _auth_response(response, organization)
+
+@router.post("/refresh", response_model=AuthResponse)
+def refresh(
+    response: Response,
+    request: Request,
+    refresh_token: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    if not refresh_token:
+        raise HTTPException(status_code=401, detail="Refresh session is missing. Sign in again.")
+    try:
+        result = auth_service.refresh(db, refresh_token)
+    except AuthServiceError as exc:
+        _raise_service_error(exc)
+    return _respond(response, result, request)
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(response: Response, refresh_token: str | None = Cookie(default=None), db: Session = Depends(get_db)):
+    auth_service.revoke_refresh_session(db, refresh_token)
     response.delete_cookie("access_token", path="/")
+    response.delete_cookie("refresh_token", path="/api/auth")
     return {"status": "ok"}
 
 
 @router.get("/me", response_model=OrganizationOut)
 def me(organization: Organization = Depends(get_current_organization)):
-    return _to_out(organization)
+    return auth_service.organization_out(organization)
