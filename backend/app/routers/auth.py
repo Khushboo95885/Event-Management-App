@@ -9,6 +9,7 @@ from app.models import Organization
 from app.schemas import AuthResponse, LoginRequest, OrganizationOut, RegisterInput
 from app.services import auth_service
 from app.services.auth_service import AuthServiceError
+from app.storage import MAX_LOGO_BYTES
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -57,7 +58,7 @@ async def register(
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=_readable_error(exc)) from exc
     try:
-        result = auth_service.register(db, fields, logo, await logo.read() if logo and logo.filename else None)
+        result = auth_service.register(db, fields, logo, await logo.read(MAX_LOGO_BYTES + 1) if logo and logo.filename else None)
     except AuthServiceError as exc:
         _raise_service_error(exc)
     return _respond(response, result, request)

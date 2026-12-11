@@ -9,8 +9,9 @@ import Select from "@cloudscape-design/components/select";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Textarea from "@cloudscape-design/components/textarea";
 import { useNavigate, useParams } from "react-router-dom";
-import { loadEvent, loadLandingPage, publishEvent, saveLandingPage, uploadPageMedia } from "../api/eventsApi";
+import { loadEvent, loadLandingPage, saveLandingPage, uploadPageMedia } from "../api/eventsApi";
 import { getAssetUrl } from "../api/http";
+import SectionBody from "../components/SectionBody";
 import EventFlowSteps from "../components/EventFlowSteps";
 
 const types = ["about", "highlights", "schedule", "speakers", "sponsors", "venue", "faq", "contact"];
@@ -28,10 +29,9 @@ export default function LandingPageBuilderPage() {
   const addSection = (type) => setPage((p) => ({ ...p, sections: [...p.sections, { section_type: type, heading: titles[type], body: "", is_visible: true, items: [] }] }));
   const moveSection = (index, delta) => setPage((p) => { const sections = [...p.sections]; const target = index + delta; if (target < 0 || target >= sections.length) return p; [sections[index], sections[target]] = [sections[target], sections[index]]; return { ...p, sections }; });
   async function save() { setSaving(true); try { const sections = page.sections.map((s, i) => ({ ...s, sort_order: i, items: s.items.map((it, j) => ({ ...it, sort_order: j })) })); await saveLandingPage(eventId, { ...page, sections }); setPage((p) => ({ ...p, sections })); return true; } catch { return false; } finally { setSaving(false); } }
-  async function publish() { if (!(await save())) return; setSaving(true); try { const published = await publishEvent(eventId); navigate(`/e/${published.slug}`); } catch { /* Flashbar displays backend errors. */ } finally { setSaving(false); } }
   async function upload(si, ii, file) { if (!file) return; try { const result = await uploadPageMedia(eventId, file); updateItem(si, ii, "image_path", result.path); } catch { /* Flashbar displays backend errors. */ } }
   if (busy) return <div className="page-loading">Loading page builder…</div>;
-  return <ContentLayout header={<Header variant="h1" description={event?.name}>Landing page builder</Header>}><SpaceBetween size="l"><EventFlowSteps activeStep={2} />
+  return <ContentLayout header={<Header variant="h1" description={event?.name}>Landing page builder</Header>}><SpaceBetween size="l"><EventFlowSteps activeStep={2} eventId={eventId} />
     <div className="landing-builder-grid"><SpaceBetween size="l">
     <Container header={<Header variant="h2">Appearance</Header>}><div className="event-form-grid">
       <FormField label="Template"><Select selectedOption={templateOptions.find((o) => o.value === page.template_key)} options={templateOptions} onChange={({ detail }) => setPage({ ...page, template_key: detail.selectedOption.value })} /></FormField>
@@ -47,12 +47,13 @@ export default function LandingPageBuilderPage() {
         </SpaceBetween>
       </Container>)}</SpaceBetween>
     </Container>
-    </SpaceBetween><aside className="landing-live-preview" style={{ "--event-accent": page.primary_color, backgroundColor: page.background_color, fontFamily: page.font_family }}>
+    </SpaceBetween><aside className={`landing-live-preview landing-${page.template_key}`} style={{ "--event-accent": page.primary_color, backgroundColor: page.background_color, fontFamily: page.font_family }}>
       <div className="landing-preview-toolbar">Live page preview <span>Draft</span></div>
       {event?.banner_path && <img className="builder-preview-banner" src={getAssetUrl(event.banner_path)} alt="Event banner preview" />}
       <div className="builder-preview-hero"><small>{event?.category || "EVENT"}</small><h2>{event?.name || "Your event title"}</h2><p>{event?.event_date} · {event?.start_time} ({event?.event_timezone})</p></div>
-      {page.sections.filter((section) => section.is_visible).map((section, index) => <section className="builder-preview-section" key={`${section.section_type}-${index}`}><h3>{section.heading || titles[section.section_type]}</h3><p>{section.body || "Your section content will appear here."}</p>{section.items.slice(0, 2).map((item, itemIndex) => <div className="builder-preview-item" key={itemIndex}>{item.image_path && <img src={getAssetUrl(item.image_path)} alt="" />}<strong>{item.title || "Content item"}</strong><p>{item.subtitle || item.body}</p></div>)}</section>)}
+      {page.sections.filter((section) => section.is_visible).map((section, index) => <section className="builder-preview-section" key={`${section.section_type}-${index}`}><h3>{section.heading || titles[section.section_type]}</h3><SectionBody section={{ ...section, body: section.body || "Your section content will appear here." }} />{section.items.slice(0, 2).map((item, itemIndex) => <div className="builder-preview-item" key={itemIndex}>{item.image_path && <img src={getAssetUrl(item.image_path)} alt="" />}<strong>{item.title || "Content item"}</strong><p>{item.subtitle || item.body}</p></div>)}</section>)}
     </aside></div>
-    <SpaceBetween direction="horizontal" size="s"><Button variant="primary" loading={saving} onClick={save}>Save page</Button><Button onClick={() => navigate(`/events/${eventId}/page/preview`)}>Preview full page</Button><Button loading={saving} onClick={publish}>Publish event</Button><Button onClick={() => navigate("/dashboard")}>Dashboard</Button></SpaceBetween>
+    <EventFlowSteps activeStep={2} eventId={eventId} />
+    <SpaceBetween direction="horizontal" size="s"><Button variant="primary" loading={saving} onClick={save}>Save page</Button><Button onClick={() => navigate(`/events/${eventId}/page/preview`)}>Preview full page</Button><Button onClick={() => navigate(`/events/${eventId}/form`)}>Build registration form</Button><Button onClick={() => navigate("/dashboard")}>Dashboard</Button></SpaceBetween>
   </SpaceBetween></ContentLayout>;
 }

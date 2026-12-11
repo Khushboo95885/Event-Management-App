@@ -33,21 +33,35 @@ def event_out(event: Event, registration_count: int = 0) -> dict:
         "organizer_name": event.organizer_name, "contact_email": event.contact_email,
         "contact_phone": event.contact_phone, "banner_path": event.banner_path, "logo_path": event.logo_path,
         "promo_video_url": event.promo_video_url, "status": event.status,
+        "registration_starts_at": event.registration_starts_at.isoformat() if event.registration_starts_at else None,
+        "registration_ends_at": event.registration_ends_at.isoformat() if event.registration_ends_at else None,
+        "max_registrations": event.max_registrations,
         "created_at": event.created_at.isoformat(), "registration_count": registration_count,
     }
 
 
 def _event_instants(payload: EventInput):
     zone = ZoneInfo(payload.event_timezone)
-    local_start = datetime.combine(payload.event_date, payload.start_time).replace(tzinfo=zone)
-    local_end = datetime.combine(payload.event_date, payload.end_time).replace(tzinfo=zone)
-    for value in (local_start, local_end):
+    local_values = [datetime.combine(payload.event_date, payload.start_time), datetime.combine(payload.event_date, payload.end_time)]
+    localized = [value.replace(tzinfo=zone, fold=0) for value in local_values]
+    for naive, value in zip(local_values, localized):
         if value.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != value.replace(tzinfo=None):
             raise EventServiceError(422, "The selected local time does not exist in this time zone")
+        alternate = naive.replace(tzinfo=zone, fold=1)
+        if value.utcoffset() != alternate.utcoffset() and alternate.astimezone(UTC).astimezone(zone).replace(tzinfo=None) == naive:
+            raise EventServiceError(422, "The selected local time occurs twice in this time zone; choose a different time")
+    local_start, local_end = localized
     start_utc, end_utc = local_start.astimezone(UTC), local_end.astimezone(UTC)
     if end_utc <= start_utc:
         raise EventServiceError(422, "End time must be later than start time")
     return start_utc, end_utc
+
+
+def _validate_registration_window(event_start: datetime, registration_start: datetime | None, registration_end: datetime | None):
+    if registration_start and registration_start >= event_start:
+        raise EventServiceError(422, "Registration must open before the event starts")
+    if registration_end and registration_end > event_start:
+        raise EventServiceError(422, "Registration must close no later than the event start")
 
 
 def _owned_event(db: Session, event_id: int, organization: Organization) -> Event:
@@ -109,12 +123,17 @@ def _new_slug(db: Session, name: str) -> str:
 
 
 def create_event(db: Session, payload: EventInput, organization: Organization) -> dict:
+    if payload.event_date < datetime.now(ZoneInfo(payload.event_timezone)).date():
+        raise EventServiceError(422, "Event date cannot be in the past")
     starts_at, ends_at = _event_instants(payload)
+    _validate_registration_window(starts_at, payload.registration_starts_at, payload.registration_ends_at)
     event = Event(organization_id=organization.id, name=payload.name, slug=_new_slug(db, payload.name),
                   description=payload.description, category=payload.category, starts_at=starts_at, ends_at=ends_at,
                   event_timezone=payload.event_timezone, is_online=payload.is_online, venue=payload.venue,
                   organizer_name=payload.organizer_name, contact_email=payload.contact_email,
-                  contact_phone=payload.contact_phone, promo_video_url=payload.promo_video_url or None, status="draft")
+                  contact_phone=payload.contact_phone, promo_video_url=payload.promo_video_url or None, status="draft",
+                  registration_starts_at=payload.registration_starts_at, registration_ends_at=payload.registration_ends_at,
+                  max_registrations=payload.max_registrations)
     try:
         repo.insert_event(db, event)
     except IntegrityError as exc:
@@ -124,17 +143,28 @@ def create_event(db: Session, payload: EventInput, organization: Organization) -
 
 
 def update_event(db: Session, event_id: int, payload: EventInput, organization: Organization) -> dict:
-    event = _owned_event(db, event_id, organization)
+    event = repo.lock_owned_event(db, event_id, organization.id)
+    if event is None:
+        raise EventServiceError(404, "Event not found")
     starts_at, ends_at = _event_instants(payload)
+    _validate_registration_window(starts_at, payload.registration_starts_at, payload.registration_ends_at)
+    confirmed = repo.registration_counts(db, [event.id]).get(event.id, 0)
+    if payload.max_registrations is not None and payload.max_registrations < confirmed:
+        raise EventServiceError(422, "Event capacity cannot be lower than confirmed registrations")
     for name in ("name", "description", "category", "event_timezone", "is_online", "venue", "organizer_name", "contact_email", "contact_phone"):
         setattr(event, name, getattr(payload, name))
     event.starts_at, event.ends_at, event.promo_video_url = starts_at, ends_at, payload.promo_video_url or None
+    event.registration_starts_at = payload.registration_starts_at
+    event.registration_ends_at = payload.registration_ends_at
+    event.max_registrations = payload.max_registrations
     repo.commit_event(db, event)
     return event_out(event, repo.registration_counts(db, [event.id]).get(event.id, 0))
 
 
 def cancel_event(db: Session, event_id: int, organization: Organization):
-    event = _owned_event(db, event_id, organization)
+    event = repo.lock_owned_event(db, event_id, organization.id)
+    if event is None:
+        raise EventServiceError(404, "Event not found")
     event.status = "cancelled"
     repo.commit_event(db, event)
 
@@ -166,7 +196,7 @@ def upload_event_media(db: Session, event_id: int, organization: Organization, p
         db.rollback()
         delete_event_image(path)
         raise
-    if old_path:
+    if old_path and old_path not in repo.event_media_paths(db, event.id):
         delete_event_image(old_path)
     return {"path": path, "placement": placement, "image_id": image.id if image else None}
 
@@ -176,13 +206,22 @@ def delete_gallery_image(db: Session, event_id: int, image_id: int, organization
     image = repo.gallery_image(db, event_id, image_id)
     if image is None:
         raise EventServiceError(404, "Image not found")
+    if repo.image_used_by_landing_page(db, event_id, image.storage_key):
+        raise EventServiceError(409, "Remove this image from the landing page before deleting it")
     path = repo.remove_gallery_image(db, image)
     delete_event_image(path)
 
 
 def upload_page_media(db: Session, event_id: int, organization: Organization, upload, contents: bytes):
-    _owned_event(db, event_id, organization)
-    return {"path": save_event_image(upload, contents)}
+    event = _owned_event(db, event_id, organization)
+    path = save_event_image(upload, contents)
+    try:
+        _, image = repo.attach_event_media(db, event, "gallery", path)
+    except Exception:
+        db.rollback()
+        delete_event_image(path)
+        raise
+    return {"path": path, "image_id": image.id}
 
 
 def get_landing_page(db: Session, event_id: int, organization: Organization):
@@ -192,9 +231,17 @@ def get_landing_page(db: Session, event_id: int, organization: Organization):
 
 def save_landing_page(db: Session, event_id: int, payload: LandingPageInput, organization: Organization):
     _owned_event(db, event_id, organization)
+    allowed_media = repo.event_media_paths(db, event_id)
+    if any(item.image_path and item.image_path not in allowed_media for section in payload.sections for item in section.items):
+        raise EventServiceError(422, "Landing page images must first be uploaded to this event")
+    old_media = repo.landing_page_image_paths(db, event_id)
     try:
         page = repo.save_landing_page(db, event_id, payload)
     except IntegrityError as exc:
         db.rollback()
         raise EventServiceError(422, "The landing page could not be saved") from exc
+    retained_media = {item.image_path for section in payload.sections for item in section.items if item.image_path}
+    for path in old_media - retained_media:
+        if path not in repo.event_media_paths(db, event_id):
+            delete_event_image(path)
     return _page_out(db, page, event_id)

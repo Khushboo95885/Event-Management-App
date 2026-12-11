@@ -16,6 +16,16 @@ ALLOWED_TYPES = {
 }
 
 
+def _has_expected_signature(content_type: str, contents: bytes) -> bool:
+    if content_type == "image/png":
+        return contents.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return contents.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return len(contents) >= 12 and contents[:4] == b"RIFF" and contents[8:12] == b"WEBP"
+    return False
+
+
 def save_logo(upload: UploadFile, contents: bytes) -> str:
     extension = ALLOWED_TYPES.get(upload.content_type or "")
     if extension is None:
@@ -24,6 +34,8 @@ def save_logo(upload: UploadFile, contents: bytes) -> str:
         raise HTTPException(status_code=400, detail="Logo file is empty")
     if len(contents) > MAX_LOGO_BYTES:
         raise HTTPException(status_code=400, detail="Logo must be 2 MB or smaller")
+    if not _has_expected_signature(upload.content_type or "", contents):
+        raise HTTPException(status_code=400, detail="Logo content does not match its image type")
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid4().hex}{extension}"
@@ -48,6 +60,8 @@ def save_event_image(upload: UploadFile, contents: bytes) -> str:
         raise HTTPException(status_code=400, detail="Image file is empty")
     if len(contents) > MAX_EVENT_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="Event images must be 5 MB or smaller")
+    if not _has_expected_signature(upload.content_type or "", contents):
+        raise HTTPException(status_code=400, detail="Image content does not match its image type")
 
     EVENT_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid4().hex}{extension}"

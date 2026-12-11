@@ -20,7 +20,7 @@ const localToday = () => {
 const blankEvent = {
   name: "", description: "", category: "", event_date: "", start_time: "09:00", end_time: "17:00",
   event_timezone: localTimezone, is_online: false, venue: "", organizer_name: "", contact_email: "",
-  contact_phone: "", promo_video_url: "",
+  contact_phone: "", promo_video_url: "", registration_starts_at: null, registration_ends_at: null, max_registrations: null,
 };
 
 export default function EventFormPage() {
@@ -47,6 +47,8 @@ export default function EventFormPage() {
           event_timezone: event.event_timezone, is_online: event.is_online, venue: event.venue,
           organizer_name: event.organizer_name, contact_email: event.contact_email,
           contact_phone: event.contact_phone, promo_video_url: event.promo_video_url || "",
+          registration_starts_at: event.registration_starts_at, registration_ends_at: event.registration_ends_at,
+          max_registrations: event.max_registrations,
         });
         setExistingMedia({ banner_path: event.banner_path, logo_path: event.logo_path });
       })
@@ -62,6 +64,7 @@ export default function EventFormPage() {
     setSaving(true);
     try {
       const saved = editing ? await updateEvent(eventId, form) : await createEvent(form);
+      if (!editing) navigate(`/events/${saved.id}/edit`, { replace: true });
       if (banner) await uploadEventMedia(saved.id, "banner", banner);
       if (logo) await uploadEventMedia(saved.id, "logo", logo);
       for (const image of gallery) await uploadEventMedia(saved.id, "gallery", image);
@@ -79,7 +82,7 @@ export default function EventFormPage() {
       <ContentLayout header={<Header variant="h1" description="Save the details that appear on your event page.">{editing ? "Edit event" : "Create an event"}</Header>}>
         <form onSubmit={submit}>
           <SpaceBetween size="l">
-            <EventFlowSteps activeStep={1} />
+            {editing && <EventFlowSteps activeStep={1} eventId={eventId} />}
             <Container header={<Header variant="h2">Event details</Header>}>
               <div className="event-form-grid">
                 <FormField label="Event name" constraintText="Required"><Input value={form.name} onChange={({ detail }) => change("name", detail.value)} required maxLength={200} /></FormField>
@@ -89,7 +92,7 @@ export default function EventFormPage() {
             </Container>
             <Container header={<Header variant="h2">Date and location</Header>}>
               <div className="event-form-grid">
-                <FormField label="Event date" constraintText="Choose today or a future date."><input className="native-event-input" type="date" min={localToday()} value={form.event_date} onChange={(e) => change("event_date", e.target.value)} required /></FormField>
+                <FormField label="Event date" constraintText={editing ? "Existing event dates can be in the past." : "Choose today or a future date."}><input className="native-event-input" type="date" min={editing ? undefined : localToday()} value={form.event_date} onChange={(e) => change("event_date", e.target.value)} required /></FormField>
                 <FormField label="Start time"><input className="native-event-input" type="time" value={form.start_time} onChange={(e) => change("start_time", e.target.value)} required /></FormField>
                 <FormField label="End time"><input className="native-event-input" type="time" value={form.end_time} onChange={(e) => change("end_time", e.target.value)} required /></FormField>
                 <FormField label="Event time zone" description="IANA zone, such as Asia/Kolkata."><Input value={form.event_timezone} onChange={({ detail }) => change("event_timezone", detail.value)} required /></FormField>
