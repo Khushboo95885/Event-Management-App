@@ -10,6 +10,7 @@ import Input from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import { loginRequest } from "../store/auth/authSlice";
+import eventFlowMark from "../assets/eventflow-mark.svg";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -29,8 +30,10 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
-      <Container header={<Header variant="h1">Sign in</Header>}>
+    <div className="auth-page auth-login-page">
+      <img className="auth-watermark" src={eventFlowMark} alt="" aria-hidden="true" />
+      <div className="auth-brand"><img src={eventFlowMark} alt="" /><span>EventFlow</span></div>
+      <div className="auth-login-card"><Container header={<Header variant="h1">Sign in</Header>}>
         <Form
           actions={
             <SpaceBetween direction="horizontal" size="xs">
@@ -74,7 +77,7 @@ export default function LoginPage() {
             </Link>
           </SpaceBetween>
         </Form>
-      </Container>
+      </Container></div>
     </div>
   );
 }

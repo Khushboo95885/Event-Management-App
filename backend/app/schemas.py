@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime, time
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -100,6 +100,9 @@ class EventInput(BaseModel):
     contact_email: str = Field(default="", max_length=255)
     contact_phone: str = Field(default="", max_length=30)
     promo_video_url: str | None = Field(default=None, max_length=2000)
+    registration_starts_at: datetime | None = None
+    registration_ends_at: datetime | None = None
+    max_registrations: int | None = Field(default=None, ge=1, le=1000000)
 
     @field_validator("name", "description", "category", "venue", "organizer_name", "contact_phone")
     @classmethod
@@ -134,11 +137,12 @@ class EventInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_event_times(self):
-        today_in_event_zone = datetime.now(ZoneInfo(self.event_timezone)).date()
-        if self.event_date < today_in_event_zone:
-            raise ValueError("Event date cannot be in the past")
         if self.end_time <= self.start_time:
             raise ValueError("End time must be later than start time on the event date")
+        if any(value is not None and value.utcoffset() is None for value in (self.registration_starts_at, self.registration_ends_at)):
+            raise ValueError("Registration dates must include a time zone offset")
+        if self.registration_starts_at and self.registration_ends_at and self.registration_ends_at <= self.registration_starts_at:
+            raise ValueError("Registration end must be later than registration start")
         return self
 
 
@@ -160,6 +164,9 @@ class EventOut(BaseModel):
     banner_path: str | None
     logo_path: str | None
     promo_video_url: str | None
+    registration_starts_at: datetime | None = None
+    registration_ends_at: datetime | None = None
+    max_registrations: int | None = None
     status: str
     created_at: str
     registration_count: int = 0
@@ -206,6 +213,14 @@ class SectionItemInput(BaseModel):
             raise ValueError("Item link must start with http:// or https://")
         return value.strip()
 
+    @field_validator("image_path")
+    @classmethod
+    def validate_image_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not re.fullmatch(r"/uploads/events/[a-f0-9]{32}\.(?:png|jpg|webp)", value):
+            raise ValueError("Choose an image uploaded for this event")
+        return value
 
 class LandingSectionInput(BaseModel):
     section_type: Literal["about", "highlights", "schedule", "speakers", "sponsors", "venue", "faq", "contact"]
@@ -224,8 +239,157 @@ class LandingPageInput(BaseModel):
     theme_config: dict = Field(default_factory=dict)
     sections: list[LandingSectionInput] = Field(default_factory=list, max_length=30)
 
+    @field_validator("font_family")
+    @classmethod
+    def validate_font_family(cls, value: str) -> str:
+        allowed = {"Inter, sans-serif", "Arial, sans-serif", "Georgia, serif"}
+        if value not in allowed:
+            raise ValueError("Choose a supported page font")
+        return value
+
 
 class EventMediaOut(BaseModel):
     path: str
     placement: Literal["banner", "logo", "gallery"]
     image_id: int | None = None
+
+
+class FormOptionInput(BaseModel):
+    label: str = Field(min_length=1, max_length=150)
+    value: str = Field(min_length=1, max_length=150)
+
+    @field_validator("label", "value")
+    @classmethod
+    def trim_option(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Option labels and values cannot be blank")
+        return cleaned
+
+
+class FormFieldInput(BaseModel):
+    label: str = Field(min_length=1, max_length=150)
+    field_key: str = Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9_]*$")
+    field_type: Literal["short_text", "long_text", "email", "phone", "number", "dropdown", "radio", "checkbox", "date"]
+    is_required: bool = False
+    sort_order: int = Field(default=0, ge=0, le=1000)
+    placeholder: str = Field(default="", max_length=200)
+    validation_rules: dict[str, Any] = Field(default_factory=dict)
+    options: list[FormOptionInput] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_options(self):
+        if not self.label.strip():
+            raise ValueError("Enter a field label")
+        if self.field_type in {"dropdown", "radio", "checkbox"} and not self.options:
+            raise ValueError("Dropdown, radio, and checkbox fields need at least one option")
+        if self.field_type not in {"dropdown", "radio", "checkbox"} and self.options:
+            raise ValueError("Options are only allowed for dropdown, radio, and checkbox fields")
+        values = [option.value.casefold() for option in self.options]
+        if len(values) != len(set(values)):
+            raise ValueError("Each field option value must be unique")
+        allowed_rules = {"min", "max"} if self.field_type == "number" else {"min_length", "max_length"} if self.field_type in {"short_text", "long_text"} else set()
+        if set(self.validation_rules) - allowed_rules:
+            raise ValueError("This field contains an unsupported validation rule")
+        for key, value in self.validation_rules.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            if key.endswith("length") and (not isinstance(value, int) or value < 0 or value > 10000):
+                raise ValueError(f"{key} must be a whole number between 0 and 10000")
+        minimum, maximum = self.validation_rules.get("min"), self.validation_rules.get("max")
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError("Minimum must not exceed maximum")
+        min_length, max_length = self.validation_rules.get("min_length"), self.validation_rules.get("max_length")
+        if min_length is not None and max_length is not None and min_length > max_length:
+            raise ValueError("Minimum length must not exceed maximum length")
+        return self
+
+
+class RegistrationFormInput(BaseModel):
+    fields: list[FormFieldInput] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_keys(self):
+        keys = [field.field_key for field in self.fields]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Each registration field must have a unique key")
+        name_field = next((field for field in self.fields if field.field_key == "full_name"), None)
+        if name_field is None or not name_field.is_required:
+            raise ValueError("Keep the required Full name field so organizers can identify participants")
+        if name_field.field_type != "short_text":
+            raise ValueError("Full name must use the short text field type")
+        name_rules = name_field.validation_rules
+        if name_rules.get("min_length", 0) > 200 or name_rules.get("max_length", 200) > 200:
+            raise ValueError("Full name validation cannot exceed 200 characters")
+        if not any(field.field_type == "email" and field.is_required for field in self.fields):
+            raise ValueError("Keep at least one required email field for registration confirmations")
+        return self
+
+
+class TicketCategoryInput(BaseModel):
+    id: int | None = Field(default=None, ge=1)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=2000)
+    quantity: int = Field(ge=0, le=1000000)
+    is_active: bool = True
+    sort_order: int = Field(default=0, ge=0, le=1000)
+
+    @field_validator("name", "description")
+    @classmethod
+    def trim_category_text(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def nonblank_name(self):
+        if not self.name:
+            raise ValueError("Enter a ticket category name")
+        return self
+
+
+class TicketCategoriesInput(BaseModel):
+    categories: list[TicketCategoryInput] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def unique_names(self):
+        names = [category.name.casefold() for category in self.categories]
+        ids = [category.id for category in self.categories if category.id is not None]
+        if len(names) != len(set(names)) or len(ids) != len(set(ids)):
+            raise ValueError("Ticket category names and IDs must be unique")
+        if not any(category.is_active for category in self.categories):
+            raise ValueError("Keep at least one active ticket category")
+        return self
+
+
+class RegistrationSettingsInput(BaseModel):
+    registration_starts_at: datetime | None = None
+    registration_ends_at: datetime | None = None
+    max_registrations: int | None = Field(default=None, ge=1, le=1000000)
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        values = (self.registration_starts_at, self.registration_ends_at)
+        if any(value is not None and value.utcoffset() is None for value in values):
+            raise ValueError("Registration dates must include a time zone offset")
+        if all(values) and self.registration_ends_at <= self.registration_starts_at:
+            raise ValueError("Registration end must be later than registration start")
+        return self
+
+
+class PublicRegistrationInput(BaseModel):
+    ticket_category_id: int = Field(ge=1)
+    answers: dict[str, Any] = Field(default_factory=dict, max_length=50)
+
+
+class ParticipantFilter(BaseModel):
+    search: str = Field(default="", max_length=200)
+    ticket_category_id: int | None = Field(default=None, ge=1)
+    date_from: date | None = None
+    date_to: date | None = None
+    limit: int = Field(default=100, ge=1, le=500)
+    offset: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def valid_date_range(self):
+        if self.date_from and self.date_to and self.date_to < self.date_from:
+            raise ValueError("End date must be on or after start date")
+        return self

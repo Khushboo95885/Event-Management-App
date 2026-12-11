@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { logoutRequest } from "../store/auth/authSlice";
+import eventFlowMark from "../assets/eventflow-mark.svg";
 
 const navigationItems = [
   { type: "section", text: "Workspace", items: [
@@ -32,13 +33,19 @@ export default function OrganizationShell({ children }) {
           ? [{ text: "Home", href: "/dashboard" }, { text: "Events", href: "/dashboard" }, { text: "Preview", href: path }]
           : /\/page$/.test(path)
             ? [{ text: "Home", href: "/dashboard" }, { text: "Events", href: "/dashboard" }, { text: "Landing page", href: path }]
+          : /\/form$/.test(path)
+            ? [{ text: "Home", href: "/dashboard" }, { text: "Events", href: "/dashboard" }, { text: "Registration form", href: path }]
+            : /\/tickets$/.test(path)
+              ? [{ text: "Home", href: "/dashboard" }, { text: "Events", href: "/dashboard" }, { text: "Ticket categories", href: path }]
+              : /\/manage$/.test(path)
+                ? [{ text: "Home", href: "/dashboard" }, { text: "Events", href: "/dashboard" }, { text: "Manage event", href: path }]
             : [{ text: "Home", href: "/dashboard" }];
   const followNavigation = (event) => {
     event.preventDefault();
     if (event.detail.href) navigate(event.detail.href);
   };
   return <>
-    <TopNavigation identity={{ href: "/dashboard", title: "eventflow", onFollow: followNavigation }} visualContext="top-navigation" utilities={[
+    <TopNavigation className="eventflow-top-navigation" identity={{ href: "/dashboard", title: "EventFlow", logo: { src: eventFlowMark, alt: "EventFlow" }, onFollow: followNavigation }} visualContext="top-navigation" utilities={[
       { type: "button", text: organization?.name || "Organization" },
       { type: "button", text: "Sign out", onClick: () => dispatch(logoutRequest()) },
     ]} />

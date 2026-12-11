@@ -1,7 +1,7 @@
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import Event, EventImage, LandingPage, LandingSection, Organization, Registration, SectionItem
+from app.models import Event, EventImage, LandingPage, LandingSection, Organization, Registration, SectionItem, TicketCategory
 
 
 def owned_event(db: Session, event_id: int, organization_id: int) -> Event | None:
@@ -11,7 +11,7 @@ def owned_event(db: Session, event_id: int, organization_id: int) -> Event | Non
 def event_by_slug(db: Session, slug: str, *, published_only: bool = False) -> Event | None:
     query = db.query(Event).filter(Event.slug == slug)
     if published_only:
-        query = query.filter(Event.status == "published")
+        query = query.filter(Event.status.in_(("published", "closed")))
     return query.first()
 
 
@@ -55,13 +55,36 @@ def landing_page(db: Session, event_id: int) -> LandingPage | None:
     return db.query(LandingPage).filter(LandingPage.event_id == event_id).first()
 
 
+def landing_page_image_paths(db: Session, event_id: int) -> set[str]:
+    return {path for (path,) in db.query(SectionItem.image_path).filter(
+        SectionItem.event_id == event_id, SectionItem.image_path.isnot(None)
+    ).all()}
+
+
+def event_media_paths(db: Session, event_id: int) -> set[str]:
+    event = db.query(Event.banner_path, Event.logo_path).filter(Event.id == event_id).first()
+    paths = {path for path in event if path} if event else set()
+    paths.update(path for (path,) in db.query(EventImage.storage_key).filter(EventImage.event_id == event_id).all())
+    paths.update(landing_page_image_paths(db, event_id))
+    return paths
+
+
+def image_used_by_landing_page(db: Session, event_id: int, path: str) -> bool:
+    return db.query(SectionItem.id).filter(SectionItem.event_id == event_id, SectionItem.image_path == path).first() is not None
+
+
 def page_sections(db: Session, page_id: int, event_id: int):
     sections = db.query(LandingSection).filter(
         LandingSection.landing_page_id == page_id, LandingSection.event_id == event_id
     ).order_by(LandingSection.sort_order, LandingSection.id).all()
-    return [(section, db.query(SectionItem).filter(
-        SectionItem.section_id == section.id, SectionItem.event_id == event_id
-    ).order_by(SectionItem.sort_order, SectionItem.id).all()) for section in sections]
+    section_ids = [section.id for section in sections]
+    items = db.query(SectionItem).filter(
+        SectionItem.section_id.in_(section_ids), SectionItem.event_id == event_id
+    ).order_by(SectionItem.sort_order, SectionItem.id).all() if section_ids else []
+    items_by_section = {}
+    for item in items:
+        items_by_section.setdefault(item.section_id, []).append(item)
+    return [(section, items_by_section.get(section.id, [])) for section in sections]
 
 
 def save_landing_page(db: Session, event_id: int, payload) -> LandingPage:
@@ -106,6 +129,9 @@ def has_visible_section(db: Session, page_id: int) -> bool:
 
 def insert_event(db: Session, event: Event) -> Event:
     db.add(event)
+    db.flush()
+    from app.repositories.registration_repository import initialize_event_registration
+    initialize_event_registration(db, event.id)
     db.commit()
     db.refresh(event)
     return event
@@ -120,6 +146,42 @@ def commit_event(db: Session, event: Event) -> Event:
 def set_event_status(db: Session, event: Event, status: str) -> Event:
     event.status = status
     return commit_event(db, event)
+
+
+def lock_owned_event(db: Session, event_id: int, organization_id: int) -> Event | None:
+    return db.query(Event).filter(Event.id == event_id, Event.organization_id == organization_id).with_for_update().first()
+
+
+def lock_public_event(db: Session, slug: str) -> Event | None:
+    return db.query(Event).filter(Event.slug == slug).with_for_update().first()
+
+
+def ticket_categories(db: Session, event_id: int, *, active_only: bool = False):
+    query = db.query(TicketCategory).filter(TicketCategory.event_id == event_id)
+    if active_only:
+        query = query.filter(TicketCategory.is_active.is_(True))
+    return query.order_by(TicketCategory.sort_order, TicketCategory.id).all()
+
+
+def registration_form(db: Session, event_id: int):
+    from app.models import RegistrationForm
+    return db.query(RegistrationForm).filter(RegistrationForm.event_id == event_id).first()
+
+
+def form_versions(db: Session, form_id: int):
+    from app.models import FormVersion
+    return db.query(FormVersion).filter(FormVersion.form_id == form_id).order_by(FormVersion.version_number.desc()).all()
+
+
+def fields_for_version(db: Session, version_id: int):
+    from app.models import FormField, FormFieldOption
+    fields = db.query(FormField).filter(FormField.form_version_id == version_id).order_by(FormField.sort_order, FormField.id).all()
+    field_ids = [field.id for field in fields]
+    options = db.query(FormFieldOption).filter(FormFieldOption.field_id.in_(field_ids)).order_by(FormFieldOption.sort_order, FormFieldOption.id).all() if field_ids else []
+    options_by_field = {}
+    for option in options:
+        options_by_field.setdefault(option.field_id, []).append(option)
+    return [(field, options_by_field.get(field.id, [])) for field in fields]
 
 
 def attach_event_media(db: Session, event: Event, placement: str, path: str):

@@ -1,6 +1,6 @@
 # Event Management Platform
 
-Organizations sign up, create events, publish a public page, and manage registrations. This repo currently has the local app setup and organization authentication.
+Organizations sign up, create events, build and publish public pages, collect free registrations, and manage attendees from an organization-scoped dashboard.
 
 ## Tech stack
 
@@ -64,6 +64,14 @@ npm run dev
 
 App: http://localhost:5173
 
+To send confirmations and retry transient delivery failures, configure the `SMTP_*` values in `.env` and run a separate worker process from `backend`:
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+python -m app.workers.notification_worker
+```
+
 ## Test account
 
 Created automatically the first time the API starts.
@@ -90,13 +98,15 @@ Passwords are hashed with bcrypt. The API never returns the hash. Later event an
 
 - Monorepo with React and FastAPI
 - Organization sign-up, login, logout, short access-token/refresh-session lifecycle, and idle timeout handling
-- Organization dashboard, event create/edit, event media, landing-page builder/preview, and public publishing page
+- Organization dashboard, event create/edit, event media, page builder/preview, registration-form builder, ticket categories, registration windows and capacity
+- Public event pages with dynamic participant registration, server-side validation, capacity-safe/idempotent signups, registration confirmation and confirmation-email outbox
+- Per-event registration/category statistics, participant search and date/category filters, paginated detail view, CSV export, and publish/unpublish/close/cancel actions
 - Event and page images stored under the configured upload directory
 
-## What is next
+## Bonus items not included
 
-- Registration-form and ticket-category APIs and screens
-- Attendee registration, confirmation, check-in, and notification workflows
+- Platform-owner admin panel (bonus requirement)
+- QR ticket downloads, registration check-in, charts, and file-upload form fields (bonus requirements)
 
 The backend and Vite both load the single `.env` at the repository root, regardless of the working directory used to start them. Run Alembic migrations before starting the API.
 

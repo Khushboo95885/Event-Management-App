@@ -26,6 +26,7 @@ function eventWhen(event) {
 function eventStatus(event) {
   if (event.status === "published") return <StatusIndicator type="success">Published</StatusIndicator>;
   if (event.status === "cancelled") return <StatusIndicator type="stopped">Cancelled</StatusIndicator>;
+  if (event.status === "closed") return <StatusIndicator type="warning">Registrations closed</StatusIndicator>;
   return <StatusIndicator type="pending">Draft</StatusIndicator>;
 }
 
@@ -60,6 +61,7 @@ export default function DashboardPage() {
         <SpaceBetween direction="horizontal" size="xs">
           <Button variant="link" onClick={() => navigate(`/events/${item.id}/edit`)}>Edit</Button>
           <Button variant="link" onClick={() => navigate(`/events/${item.id}/page`)}>Build page</Button>
+          <Button variant="link" onClick={() => navigate(`/events/${item.id}/manage`)}>Manage</Button>
         </SpaceBetween>
       ),
     },
@@ -87,38 +89,53 @@ export default function DashboardPage() {
                 <Container><Box variant="awsui-key-label">Active events</Box><Box variant="h1">{dashboard.stats.active_events}</Box></Container>
                 <Container><Box variant="awsui-key-label">Registrations</Box><Box variant="h1">{dashboard.stats.total_registrations}</Box></Container>
               </div>
-              <Container
-                header={<Header variant="h2" counter={`(${dashboard.upcoming_events.length})`}>Upcoming events</Header>}
-              >
-                <Table
-                  items={dashboard.upcoming_events}
-                  columnDefinitions={eventColumns}
-                  empty={<Box textAlign="center" color="text-body-secondary">No upcoming events yet. Create one to get started.</Box>}
-                  header={<Header actions={<Button onClick={() => navigate("/events/new")}>Create event</Button>}>Your schedule</Header>}
-                />
-              </Container>
+              <div className="dashboard-upcoming-card">
+                <Container
+                  header={<Header variant="h2" counter={`(${dashboard.upcoming_events.length})`}>Upcoming events</Header>}
+                >
+                  <div className="dashboard-table-wrap">
+                    <Table
+                      variant="embedded"
+                      wrapLines
+                      items={dashboard.upcoming_events}
+                      columnDefinitions={eventColumns}
+                      empty={<Box textAlign="center" color="text-body-secondary">No upcoming events yet. Create one to get started.</Box>}
+                      header={<Header actions={<Button onClick={() => navigate("/events/new")}>Create event</Button>}>Your schedule</Header>}
+                    />
+                  </div>
+                </Container>
+              </div>
               <div className="event-dashboard-columns">
                 <Container header={<Header variant="h2">Recent registrations</Header>}>
+                  <div className="dashboard-table-wrap">
                   <Table
+                    variant="embedded"
+                    wrapLines
                     items={dashboard.recent_registrations}
                     columnDefinitions={[
-                      { id: "person", header: "Participant", cell: (row) => row.participant_name || row.participant_email },
-                      { id: "event", header: "Event", cell: (row) => row.event_name },
-                      { id: "code", header: "Code", cell: (row) => row.registration_code },
+                      { id: "person", header: "Participant", cell: (row) => row.participant_name || row.participant_email, width: "38%" },
+                      { id: "event", header: "Event", cell: (row) => row.event_name, width: "34%" },
+                      { id: "code", header: "Code", cell: (row) => row.registration_code, width: "28%" },
                     ]}
                     empty={<Box textAlign="center" color="text-body-secondary">No registrations yet.</Box>}
                   />
+                  </div>
                 </Container>
                 <Container header={<Header variant="h2">Past events</Header>}>
+                  <div className="dashboard-table-wrap">
                   <Table
+                    variant="embedded"
+                    wrapLines
                     items={dashboard.past_events}
                     columnDefinitions={[
-                      { id: "name", header: "Event", cell: (item) => item.name },
-                      { id: "when", header: "Date", cell: eventWhen },
-                      { id: "count", header: "Registrations", cell: (item) => item.registration_count },
+                      { id: "name", header: "Event", cell: (item) => item.name, width: "22%" },
+                      { id: "when", header: "Date", cell: eventWhen, width: "34%" },
+                      { id: "count", header: "Registrations", cell: (item) => item.registration_count, width: "18%" },
+                      { id: "actions", header: "Actions", cell: (item) => <span className="dashboard-actions"><Button variant="link" onClick={() => navigate(`/events/${item.id}/edit`)}>Edit</Button><Button variant="link" onClick={() => navigate(`/events/${item.id}/manage`)}>Manage</Button></span>, width: "26%" },
                     ]}
                     empty={<Box textAlign="center" color="text-body-secondary">Past events will appear here.</Box>}
                   />
+                  </div>
                 </Container>
               </div>
             </>
